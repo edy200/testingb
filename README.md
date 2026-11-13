@@ -15,7 +15,11 @@ Abre `index.html` en cualquier navegador (doble clic). No necesita instalar nada
   - elección del hive más cercano con histéresis (`HiveSubsystem`)
   - meta virtual de `TiroEnMovimiento`
   - tablas de `Interpolation` (misma spline que `InterpLUT` de SolversLib)
-- Rutas: agrega puntos con el botón "Agregar puntos" o con Shift + clic, y copia el código para Pedro Pathing.
+- Editor de rutas estilo Pedro Pathing: varias rutas, curvas con puntos de control, heading lineal / constante / tangente / reversa / mirar a un punto, espera al terminar cada ruta, línea de tiempo, deshacer y rehacer, regla y cuadrícula fina.
+- Comandos por ruta (disparar, intake, shooter, angulador, esperar o código propio), "durante" o "después" de la ruta.
+- Animación de disparo: las piezas salen con la velocidad del robot, así se ve si el tiro en movimiento entra o falla.
+- Rutas espejo para la otra alianza (rotación de 180° o reflejo).
+- Exporta el código para Pedro (PoseFactory, line / curve, FollowPathCommand y los comandos) y guarda o carga las rutas como JSON.
 
 Si cambias una fórmula o una constante en el código Java, hay que actualizarla también en `index.html`.
 

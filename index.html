@@ -172,6 +172,14 @@ pre{margin:0;background:var(--surface-2);border:1px solid var(--line);border-rad
           <div class="field"><label for="sy">Y</label><input type="number" id="sy" step="0.5"></div>
           <div class="field"><label for="sh">Heading °</label><input type="number" id="sh" step="5"></div>
         </div>
+        <div class="field" style="margin-top:8px"><label>Comandos al inicio</label>
+          <div id="startCmdList" style="display:flex;flex-direction:column;gap:8px"></div>
+          <div class="btns" style="margin-top:4px">
+            <select id="startCmdType" aria-label="Tipo de comando al inicio" style="width:auto;flex:1"></select>
+            <button class="btn sm primary" id="startCmdAdd">+ Comando</button>
+          </div>
+          <p class="note">Corren en orden desde el punto de inicio, antes de la ruta 1.</p>
+        </div>
       </div>
       <div class="sec">
         <h2>Espejo para la otra alianza</h2>
@@ -439,11 +447,14 @@ function migratePath(p){ // rutas viejas con wait/shoot -> comandos
 
 /* ===== Geometría de rutas ===== */
 function bez(pts,u){ var a=pts.map(function(p){return {x:p.x,y:p.y};}); for (var k=a.length-1;k>0;k--) for (var i=0;i<k;i++){ a[i].x+=(a[i+1].x-a[i].x)*u; a[i].y+=(a[i+1].y-a[i].y)*u; } return a[0]; }
+function startCmds(){ var st=S.doc.start; if (!Array.isArray(st.cmds)) st.cmds=[]; return st.cmds; }
 function pathStart(i){ return i===0 ? S.doc.start : S.doc.paths[i-1].end; }
 function pathPts(i){ var p=S.doc.paths[i]; return [pathStart(i)].concat(p.ctrl, [p.end]); }
 var cache=null;
 function build(){
-  var N=80, segs=[], T=0;
+  var N=80, segs=[], T=0, startEv=[];
+  // Comandos del punto de inicio: corren en orden antes de la ruta 1
+  startCmds().forEach(function(c,ci){ startEv.push({t:T,c:c,key:'s:'+ci}); T+=cmdDur(c); });
   S.doc.paths.forEach(function(p,i){
     var pts=pathPts(i), smp=[], L=[0], prev=null;
     for (var k=0;k<=N;k++){ var q=bez(pts,k/N); smp.push(q); if (prev) L.push(L[L.length-1]+Math.hypot(q.x-prev.x,q.y-prev.y)); prev=q; }
@@ -467,7 +478,7 @@ function build(){
     seg.hEnd=seg.tEnd+seg.err*Math.exp(-HEAD_K*(dur+wait));
     T+=dur+wait;
   });
-  var events=[]; segs.forEach(function(s){ events=events.concat(s.ev); });
+  var events=startEv.slice(); segs.forEach(function(s){ events=events.concat(s.ev); });
   events.sort(function(a,b){ return a.t-b.t; });
   cache={segs:segs,total:T,events:events};
 }
@@ -527,10 +538,10 @@ function mirPt(q){ var cx=S.mirCx, cy=S.mirCy;
   if (S.mirMode==='x') return {x:r1(2*cx-q.x), y:q.y};
   return {x:q.x, y:r1(2*cy-q.y)}; }
 function mirH(h){ var o = S.mirMode==='rot' ? h+180 : S.mirMode==='x' ? 180-h : -h;
-  o=((o%360)+540)%360-180; return Math.round(o*10)/10; }
+  return norm180(o); }
 function mirrorDoc(d){
   var n=JSON.parse(JSON.stringify(d));
-  var st=mirPt(n.start); n.start={x:st.x,y:st.y,h:mirH(n.start.h)};
+  var st=mirPt(n.start); n.start={x:st.x,y:st.y,h:mirH(n.start.h),cmds:n.start.cmds||[]};
   n.paths.forEach(function(p){ p.end=mirPt(p.end); p.ctrl=p.ctrl.map(mirPt); p.fp=mirPt(p.fp); p.h0=mirH(p.h0); p.h1=mirH(p.h1); p.hc=mirH(p.hc); });
   return n;
 }
@@ -819,6 +830,7 @@ function renderList(){
 function movePath(i,d){ var j=i+d; if (j<0||j>=S.doc.paths.length) return; pushUndo(); var a=S.doc.paths; var t=a[i]; a[i]=a[j]; a[j]=t; S.sel=j; afterDocChange(); }
 function renderInputs(){
   var st=S.doc.start; setVal('sx',st.x); setVal('sy',st.y); setVal('sh',st.h);
+  startCmds(); renderCmds(st,'startCmdList',true);
   var p=S.doc.paths[S.sel], has=!!p;
   $('selSec').hidden=!has; $('selEmpty').hidden=has;
   $('addCtrl').disabled=!has; $('delCtrl').disabled=!has||!p.ctrl.length; $('toEnd').disabled=!S.doc.paths.length;
@@ -855,25 +867,26 @@ bindDoc('pex',function(v){ P().end.x=clampF(v); },num); bindDoc('pey',function(v
 bindDoc('hMode',function(v){ P().mode=v; }); bindDoc('h1',function(v){ P().h1=v; },num); bindDoc('hc',function(v){ P().hc=v; },num);
 bindDoc('fx',function(v){ P().fp.x=clampF(v); },num); bindDoc('fy',function(v){ P().fp.y=clampF(v); },num);
 
-var cmdSig='';
-function renderCmds(p){
-  migratePath(p);
-  var sig=S.sel+'|'+JSON.stringify(p.cmds);
-  if (sig===cmdSig && $('cmdList').childElementCount) return;
-  cmdSig=sig;
-  var box=$('cmdList'); box.innerHTML='';
+var cmdSig={};
+function renderCmds(p,boxId,isStart){
+  boxId=boxId||'cmdList';
+  if (!isStart) migratePath(p);
+  var sig=(isStart?'s':S.sel)+'|'+JSON.stringify(p.cmds);
+  if (sig===cmdSig[boxId] && $(boxId).childElementCount) return;
+  cmdSig[boxId]=sig;
+  var box=$(boxId); box.innerHTML='';
   if (!p.cmds.length){ box.innerHTML='<span class="empty">Sin comandos. Elige uno abajo y presiona "+ Comando".</span>'; return; }
   p.cmds.forEach(function(c,k){
     var T=CMD_TYPES[c.type]||CMD_TYPES.custom, d=document.createElement('div'); d.className='cmd';
     d.innerHTML='<div class="top"><span class="k">'+(k+1)+'</span><b></b>'+
       '<button class="mv2" aria-label="Subir comando" title="Subir">↑</button><button class="mv2" aria-label="Bajar comando" title="Bajar">↓</button>'+
       '<button class="x" aria-label="Quitar comando" title="Quitar">×</button></div>'+
-      '<div class="opts"><select aria-label="Cuándo corre"><option value="after">Después de la ruta</option><option value="during">Durante la ruta</option></select><span class="pp"></span></div>';
+      '<div class="opts">'+(isStart?'':'<select aria-label="Cuándo corre"><option value="after">Después de la ruta</option><option value="during">Durante la ruta</option></select>')+'<span class="pp"></span></div>';
     d.querySelector('b').textContent=T.label;
-    var sel=d.querySelector('select'); sel.value=c.when;
-    sel.addEventListener('change',function(){ editDoc(function(){ c.when=sel.value; }); });
+    var sel=d.querySelector('select');
+    if (sel){ sel.value=c.when; sel.addEventListener('change',function(){ editDoc(function(){ c.when=sel.value; }); }); }
     var pp=d.querySelector('.pp'), opts=d.querySelector('.opts');
-    if (c.when==='during'){ var at=document.createElement('input'); at.type='number'; at.min=0; at.max=100; at.step=5; at.value=c.at; at.setAttribute('aria-label','Empieza en % de la ruta'); at.title='% de la ruta'; at.addEventListener('change',function(){ editDoc(function(){ c.at=Math.max(0,Math.min(100,+at.value||0)); }); }); pp.appendChild(at); pp.insertAdjacentHTML('beforeend','<span class="note"> % de la ruta</span>'); pp.style.display='flex'; pp.style.alignItems='center'; pp.style.gap='4px'; }
+    if (!isStart && c.when==='during'){ var at=document.createElement('input'); at.type='number'; at.min=0; at.max=100; at.step=5; at.value=c.at; at.setAttribute('aria-label','Empieza en % de la ruta'); at.title='% de la ruta'; at.addEventListener('change',function(){ editDoc(function(){ c.at=Math.max(0,Math.min(100,+at.value||0)); }); }); pp.appendChild(at); pp.insertAdjacentHTML('beforeend','<span class="note"> % de la ruta</span>'); pp.style.display='flex'; pp.style.alignItems='center'; pp.style.gap='4px'; }
     if (T.param && T.param!=='code'){
       var w=document.createElement('div'); w.style.cssText='display:flex;align-items:center;gap:6px;grid-column:1 / -1';
       var inp=document.createElement('input'); inp.type='number'; inp.step=T.param==='n'?1:(T.param==='ms'?100:50); inp.min=0; inp.value=c[T.param]; inp.setAttribute('aria-label',T.unit);
@@ -895,6 +908,8 @@ function renderCmds(p){
     box.appendChild(d);
   });
 }
+(function(){ var s=$('startCmdType'); Object.keys(CMD_TYPES).forEach(function(k){ var o=document.createElement('option'); o.value=k; o.textContent=CMD_TYPES[k].label; s.appendChild(o); }); })();
+$('startCmdAdd').addEventListener('click',function(){ editDoc(function(){ startCmds().push(newCmd($('startCmdType').value)); }); });
 (function(){ var s=$('cmdType'); Object.keys(CMD_TYPES).forEach(function(k){ var o=document.createElement('option'); o.value=k; o.textContent=CMD_TYPES[k].label; s.appendChild(o); }); })();
 $('cmdAdd').addEventListener('click',function(){ var p=P(); if (!p) return; editDoc(function(){ migratePath(p); p.cmds.push(newCmd($('cmdType').value)); }); });
 $('fileName').addEventListener('input',function(){ S.fileName=this.value; renderJson(); save(); });
@@ -948,8 +963,10 @@ $('allyBlue').addEventListener('click',function(){ setAlliance('BLUE'); setAllyU
 function jn(s){ return s.replace(/[^A-Za-z0-9_]/g,'_').replace(/^([0-9])/,'_$1'); }
 function pathVar(i){ var b=jn(S.doc.paths[i].name.trim().replace(/\s+(.)/g,function(m,c){return c.toUpperCase();})); b=b.charAt(0).toLowerCase()+b.slice(1); return b||('path'+(i+1)); }
 function uniqueVars(){ var seen={}, out=[]; S.doc.paths.forEach(function(p,i){ var v=pathVar(i); if (seen[v]) v=v+(i+1); seen[v]=1; out.push(v); }); return out; }
-function endHeading(i){ if (!cache) build(); return Math.round(normalizeRadians(cache.segs[i].tEnd)/DEG); }
-function linStartDeg(i){ if (!cache) build(); return Math.round(normalizeRadians(cache.segs[i].linStart)/DEG); }
+// Grados en (-180, 180]: 180 se queda como 180 (no -180), para que Pedro no intente dar una vuelta completa
+function norm180(d){ d=((d%360)+360)%360; if (d>180) d-=360; return Math.round(d*10)/10; }
+function endHeading(i){ if (!cache) build(); return norm180(Math.round(cache.segs[i].tEnd/DEG)); }
+function linStartDeg(i){ if (!cache) build(); return norm180(Math.round(cache.segs[i].linStart/DEG)); }
 function renderCode(){
   var L=[], vars=uniqueVars(), st=S.doc.start;
   L.push('// Rutas BIOBUZZ ('+S.fileName+', alianza '+(S.alliance==='RED'?'roja':'azul')+'). Pulgadas; headings en grados.');
@@ -974,6 +991,7 @@ function renderCode(){
     L.push('// follower.setPose(startPose);');
     L.push('SequentialCommandGroup auto = new SequentialCommandGroup(');
     var items=[];
+    startCmds().forEach(function(c){ items.push('        '+(CMD_TYPES[c.type]||CMD_TYPES.custom).java(c)); });
     S.doc.paths.forEach(function(q,i){
       migratePath(q);
       var dur=q.cmds.filter(function(c){ return c.when==='during'; }), aft=q.cmds.filter(function(c){ return c.when!=='during'; });
