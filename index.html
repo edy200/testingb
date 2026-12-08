@@ -232,6 +232,7 @@ pre{margin:0;background:var(--surface-2);border:1px solid var(--line);border-rad
           <dt>Velocidad</dt><dd id="rV">–</dd>
           <dt>Giro</dt><dd id="rW">–</dd>
           <dt>Intake</dt><dd id="rIntake">–</dd>
+          <dt>Rampa</dt><dd id="rRampa">–</dd>
           <dt>Shooter</dt><dd id="rShooter">–</dd>
         </dl>
       </div>
@@ -355,12 +356,12 @@ pre{margin:0;background:var(--surface-2);border:1px solid var(--line);border-rad
 
 /* ===== Datos de tu código ===== */
 var RED_HIVES = [
-  {x:57.97240802675585, y:53.28433319397994, tags:[34,35,36,37]},
-  {x:57.97240802675585, y:88.77764423076923, tags:[30,31,32,33]}
+  {x:58, y:51, tags:[34,35,36,37]},
+  {x:58, y:78, tags:[30,31,32,33]}
 ];
 var BLUE_HIVES = [
-  {x:83.76421404682274, y:53.28433319397994, tags:[38,39,40,41]},
-  {x:83.76421404682274, y:88.77764423076923, tags:[42,43,44,45]}
+  {x:84.5, y:46, tags:[38,39,40,41]},
+  {x:84.5, y:73, tags:[42,43,44,45]}
 ];
 var ROBOT = 17.5; // tamaño real de MAMUT (in), se cambia en la UI
 /* Silueta superior de MAMUTSITO.step: x = frente (intake), y = izquierda, pulgadas. Centro = origen del CAD. */
@@ -419,11 +420,11 @@ var S={
   x:8.4, y:8, h:90*DEG, free:false,
   alliance:'RED', current:RED_HIVES[0],
   vx:0, vy:0, w:0,
-  robotSize:17.5, shots:0, hits:0, mech:null, mechFree:{intake:'off',shooter:'idle',rpm:0}, spin:0,
+  robotSize:17.5, shots:0, hits:0, mech:null, mechFree:{intake:'off',shooter:'idle',rpm:0,rampa:'arriba'}, spin:0,
   useCad:true, pivotFwd:-2.08, pivotLeft:3.15, hyst:6, maxDeg:170, lat:0.07, iter:3, activo:true,
   speed:30, playing:false, loop:false, t:0,
   grid:false, ruler:false, ghost:true, addMode:false,
-  mirMode:'rot', mirCx:70.87, mirCy:71.03, mirPreview:false
+  mirMode:'rot', mirCx:71.25, mirCy:62, mirPreview:false
 };
 var out={};
 
@@ -431,8 +432,11 @@ var out={};
 var CMD_TYPES={
   shoot:{label:'Disparar en movimiento', param:'n', unit:'piezas', java:function(c){ return 'rutinas.AutoShotMovimiento(tiro, torreta) /* '+c.n+' pieza(s) */'; }},
   shootFixed:{label:'Disparar fijo (RPM_TIRO)', param:'n', unit:'piezas', java:function(c){ return 'rutinas.AutoShot(() -> ShooterConstants.RPM_TIRO, () -> ShooterConstants.ANGULADOR_TIRO) /* '+c.n+' pieza(s) */'; }},
-  intakeOn:{label:'Prender intake', java:function(){ return 'intake.IntakeOn()'; }},
-  intakeOff:{label:'Apagar intake', java:function(){ return 'intake.IntakeOff()'; }},
+  intakeOn:{label:'Prender intake + spindexer (como RB)', java:function(){ return 'rutinas.IntakeRutinaOn()'; }},
+  intakeOff:{label:'Apagar intake + spindexer', java:function(){ return 'rutinas.IntakeRutinaOff()'; }},
+  intakeCascabel:{label:'Intake con cascabeleo (y luego normal)', java:function(){ return 'rutinas.IntakeCascabeleo()'; }},
+  rampaSubir:{label:'Subir rampa', param:'ms', unit:'ms (simulación; en el robot: TIEMPO_SUBIR_MS)', java:function(){ return 'rampa.SubirCmd()'; }},
+  rampaBajar:{label:'Bajar rampa', param:'ms', unit:'ms (simulación; en el robot: TIEMPO_BAJAR_MS)', java:function(){ return 'rampa.BajarCmd()'; }},
   expulsar:{label:'Expulsar (intake reversa)', java:function(){ return 'intake.ExpulsarOn()'; }},
   shooterRpm:{label:'Shooter a RPM', param:'v', unit:'RPM', java:function(c){ return 'shot.GoShooter('+Math.round(c.v)+')'; }},
   shooterIdle:{label:'Shooter en idle', java:function(){ return 'shot.IdleShooter()'; }},
@@ -440,11 +444,13 @@ var CMD_TYPES={
   wait:{label:'Esperar', param:'ms', unit:'ms', java:function(c){ return 'new WaitCommand('+Math.round(c.ms)+')'; }},
   custom:{label:'Comando personalizado', param:'code', java:function(c){ return (c.code||'').trim()||'Commands.none()'; }}
 };
-function newCmd(type){ return {type:type, when:'after', at:50, n:3, v:type==='angulador'?865:3800, ms:500, code:''}; }
+function newCmd(type){ return {type:type, when:'after', at:50, n:3, v:type==='angulador'?865:3800, ms:(type==='rampaSubir'||type==='rampaBajar')?800:500, code:''}; }
 function cmdDur(c){ // segundos que ocupa en la simulación cuando va DESPUÉS de la ruta
   if (c.type==='shoot'||c.type==='shootFixed') return 0.45+Math.max(1,c.n)*SHOT_GAP;
   if (c.type==='wait') return Math.max(0,c.ms)/1000;
   if (c.type==='custom') return Math.max(0,c.ms||0)/1000;
+  if (c.type==='rampaSubir'||c.type==='rampaBajar') return Math.max(0,c.ms||0)/1000;
+  if (c.type==='intakeCascabel') return 0.6;
   return 0;
 }
 function migratePath(p){ // rutas viejas con wait/shoot -> comandos
@@ -600,10 +606,11 @@ function autoFire(prevT,curT){
 }
 /* Estado de los mecanismos en el tiempo t (para mostrarlo al mover la línea de tiempo) */
 function mechAt(t){
-  var st={intake:'off', shooter:'idle', rpm:0, ang:null, last:null};
+  var st={intake:'off', shooter:'idle', rpm:0, ang:null, rampa:'arriba', last:null};
   if (!cache) return st;
   cache.events.forEach(function(e){ if (e.t>t+1e-6) return; var c=e.c;
-    if (c.type==='intakeOn') st.intake='on'; else if (c.type==='intakeOff') st.intake='off'; else if (c.type==='expulsar') st.intake='rev';
+    if (c.type==='intakeOn'||c.type==='intakeCascabel') st.intake='on'; else if (c.type==='intakeOff') st.intake='off'; else if (c.type==='expulsar') st.intake='rev';
+    else if (c.type==='rampaSubir') st.rampa='arriba'; else if (c.type==='rampaBajar') st.rampa='abajo';
     else if (c.type==='shooterRpm'){ st.shooter='rpm'; st.rpm=c.v; } else if (c.type==='shooterIdle') st.shooter='idle';
     else if (c.type==='angulador') st.ang=c.v;
     st.last=c;
@@ -672,6 +679,7 @@ function drawRobotAt(x,y,h,alpha){
     for (var r=0;r<4;r++){ var ph=((S.spin*dir+r/4)%1+1)%1, xx=front-ph*4*scale; ctx.globalAlpha=1-ph*.7; ctx.beginPath(); ctx.moveTo(xx,-half); ctx.lineTo(xx,half); ctx.stroke(); }
     ctx.globalAlpha=1;
   }
+  if (alpha>=1 && S.mech && S.mech.rampa==='abajo'){ var rh=7*scale; ctx.fillStyle='#3BB273'; ctx.globalAlpha=.55; ctx.fillRect(front,-rh,2.5*scale,rh*2); ctx.globalAlpha=1; }
   ctx.fillStyle=C['--honey']; ctx.beginPath(); ctx.moveTo(front+3*scale,0); ctx.lineTo(front,-2.5*scale); ctx.lineTo(front,2.5*scale); ctx.closePath(); ctx.fill();
   ctx.restore();
 }
@@ -1046,7 +1054,7 @@ function renderCode(){
     });
     L.push('}');
     L.push(''); L.push('// En initialize(), después de buildPaths(). Usa los mismos nombres que en Teolop:');
-    L.push('// shot (shooter), angle (Angulador), intake (Intake), rutinas (Rutinas), tiro (TiroEnMovimiento), torreta (Turrent).');
+    L.push('// shot (shooter), angle (Angulador), intake (Intake), rutinas (Rutinas), tiro (TiroEnMovimiento), torreta (Turrent), rampa (Rampa).');
     L.push('// Los tiempos "durante" usan la velocidad de la simulación; ajústalos con tu robot.');
     L.push('// follower.setPose(startPose);');
     L.push('SequentialCommandGroup auto = new SequentialCommandGroup(');
@@ -1103,6 +1111,7 @@ function updateReadouts(){
   var m=S.free?S.mechFree:mechAt(S.t);
   $('rIntake').innerHTML=m.intake==='on'?'<span class="pill ok">Prendido</span>':m.intake==='rev'?'<span class="pill warn">Reversa</span>':'Apagado';
   $('rShooter').textContent=m.shooter==='rpm'?(Math.round(m.rpm)+' RPM'):'Idle';
+  $('rRampa').innerHTML=m.rampa==='abajo'?'<span class="pill ok">Abajo</span>':'Arriba';
   S.mech=m;
   $('rShots').textContent=S.shots+' / '+S.hits;
   $('rTurret').textContent=deg(out.turret); $('rRaw').textContent=deg(out.raw);
