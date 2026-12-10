@@ -434,7 +434,8 @@ var CMD_TYPES={
   shootFixed:{label:'Disparar fijo (RPM_TIRO)', param:'n', unit:'piezas', java:function(c){ return 'rutinas.AutoShot(() -> ShooterConstants.RPM_TIRO, () -> ShooterConstants.ANGULADOR_TIRO) /* '+c.n+' pieza(s) */'; }},
   intakeOn:{label:'Prender intake + spindexer (como RB)', java:function(){ return 'rutinas.IntakeRutinaOn()'; }},
   intakeOff:{label:'Apagar intake + spindexer', java:function(){ return 'rutinas.IntakeRutinaOff()'; }},
-  intakeCascabel:{label:'Intake con cascabeleo (y luego normal)', java:function(){ return 'rutinas.IntakeCascabeleo()'; }},
+  intakeCascabel:{label:'Intake con cascabeleo: vibra rápido (y luego normal)', java:function(){ return 'rutinas.IntakeCascabeleo()'; }},
+  spinLado:{label:'Spindexer lado a lado: 1 s a un lado, 1 s al otro (y luego normal)', java:function(){ return 'rutinas.SpindexerLadoALado()'; }},
   rampaSubir:{label:'Subir rampa', param:'ms', unit:'ms (simulación; en el robot: TIEMPO_SUBIR_MS)', java:function(){ return 'rampa.SubirCmd()'; }},
   rampaBajar:{label:'Bajar rampa', param:'ms', unit:'ms (simulación; en el robot: TIEMPO_BAJAR_MS)', java:function(){ return 'rampa.BajarCmd()'; }},
   expulsar:{label:'Expulsar (intake reversa)', java:function(){ return 'intake.ExpulsarOn()'; }},
@@ -451,6 +452,7 @@ function cmdDur(c){ // segundos que ocupa en la simulación cuando va DESPUÉS d
   if (c.type==='custom') return Math.max(0,c.ms||0)/1000;
   if (c.type==='rampaSubir'||c.type==='rampaBajar') return Math.max(0,c.ms||0)/1000;
   if (c.type==='intakeCascabel') return 0.6;
+  if (c.type==='spinLado') return 2.0;
   return 0;
 }
 function migratePath(p){ // rutas viejas con wait/shoot -> comandos
@@ -609,7 +611,7 @@ function mechAt(t){
   var st={intake:'off', shooter:'idle', rpm:0, ang:null, rampa:'arriba', last:null};
   if (!cache) return st;
   cache.events.forEach(function(e){ if (e.t>t+1e-6) return; var c=e.c;
-    if (c.type==='intakeOn'||c.type==='intakeCascabel') st.intake='on'; else if (c.type==='intakeOff') st.intake='off'; else if (c.type==='expulsar') st.intake='rev';
+    if (c.type==='intakeOn'||c.type==='intakeCascabel'||c.type==='spinLado') st.intake='on'; else if (c.type==='intakeOff') st.intake='off'; else if (c.type==='expulsar') st.intake='rev';
     else if (c.type==='rampaSubir') st.rampa='arriba'; else if (c.type==='rampaBajar') st.rampa='abajo';
     else if (c.type==='shooterRpm'){ st.shooter='rpm'; st.rpm=c.v; } else if (c.type==='shooterIdle') st.shooter='idle';
     else if (c.type==='angulador') st.ang=c.v;
